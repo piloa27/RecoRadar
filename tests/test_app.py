@@ -17,6 +17,16 @@ def test_healthz_does_not_need_the_database(offline_app):
     assert response.get_json() == {"status": "ok"}
 
 
+def test_favicon_is_served_from_the_root(offline_app):
+    response = offline_app.test_client().get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.mimetype == "image/x-icon"
+    # Cabecera de un .ico: reservado 0, tipo 1 (ícono), 3 tamaños.
+    assert response.data[:6] == b"\x00\x00\x01\x00\x03\x00"
+    svg = offline_app.test_client().get("/static/favicon.svg")
+    assert svg.status_code == 200 and svg.mimetype == "image/svg+xml"
+
+
 def test_client_ip_defaults_to_the_connection(offline_app):
     headers = {"X-Forwarded-For": "203.0.113.9", "CF-Connecting-IP": "203.0.113.9"}
     with offline_app.test_request_context(headers=headers, environ_base={"REMOTE_ADDR": "10.0.0.5"}):

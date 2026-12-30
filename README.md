@@ -288,7 +288,7 @@ RecoRadar/
 │   │   ├── mock.py          Datos de prueba
 │   │   └── jobs.py          Ejecución de sincronizaciones
 │   ├── templates/index.html
-│   └── static/              css/app.css, js/app.js
+│   └── static/              css/app.css, js/app.js, favicon.svg y favicon.ico
 ├── tests/
 ├── .github/workflows/       sync.yml (actualiza Atlas) y ci.yml (tests)
 ├── wsgi.py                  Punto de entrada

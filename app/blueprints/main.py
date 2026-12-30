@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, render_template
+from flask import Blueprint, current_app, jsonify, render_template, send_from_directory
 
 from ..services.estimate import DISCLAIMER
 
@@ -11,6 +11,14 @@ bp = Blueprint("main", __name__)
 def healthz():
     """Chequeo de salud para el hosting. No consulta la base a propósito."""
     return jsonify({"status": "ok"})
+
+
+@bp.get("/favicon.ico")
+def favicon():
+    """Los navegadores piden el ícono en la raíz aunque la página no lo enlace."""
+    return send_from_directory(
+        current_app.static_folder, "favicon.ico", mimetype="image/x-icon", max_age=86400
+    )
 
 
 @bp.get("/")
