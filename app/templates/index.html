@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RecoRadar MVD</title>
+  <meta name="description" content="Contenedores de residuos, circuitos de recolección y franjas horarias estimadas en Montevideo.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <aside id="panel" aria-label="Controles del mapa">
+    <header class="brand">
+      <h1>RecoRadar <span>MVD</span></h1>
+      <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body">Ocultar</button>
+    </header>
+
+    <div id="panel-body">
+      <p class="tagline">Contenedores de calle para residuos domiciliarios, circuitos y franjas estimadas de recolección en Montevideo.</p>
+
+      <p class="notice" role="note">
+        <strong>Sin GPS en vivo.</strong> {{ disclaimer }}
+      </p>
+
+      {% if client_config.geocoding %}
+      <form id="search-form" role="search">
+        <label for="search-input">Buscar dirección o barrio</label>
+        <div class="row">
+          <input id="search-input" type="search" maxlength="120" placeholder="Ej.: 18 de Julio 1360" autocomplete="off">
+          <button type="submit">Buscar</button>
+        </div>
+        <ul id="search-results" aria-live="polite"></ul>
+      </form>
+      {% endif %}
+
+      <label for="circuit-filter">Circuito</label>
+      <select id="circuit-filter">
+        <option value="">Todos los circuitos</option>
+      </select>
+
+      <fieldset>
+        <legend>Capas</legend>
+        <label class="check"><input type="checkbox" id="layer-containers" checked> Contenedores</label>
+        <label class="check"><input type="checkbox" id="layer-circuits" checked> Zonas de circuitos</label>
+        <label class="check"><input type="checkbox" id="include-stale"> Incluir contenedores sin datos recientes</label>
+      </fieldset>
+
+      <div class="legend" aria-label="Leyenda">
+        <p>Días sin levantar (dato de la IM)</p>
+        <ul>
+          <li><i style="background:#2f9e44"></i>0 a 1</li>
+          <li><i style="background:#e6a700"></i>2 a 3</li>
+          <li><i style="background:#e8590c"></i>4 a 6</li>
+          <li><i style="background:#c92a2a"></i>7 o más</li>
+          <li><i style="background:#868e96"></i>sin dato</li>
+        </ul>
+      </div>
+
+      <p id="status" aria-live="polite"></p>
+      <footer id="meta">Cargando estado de los datos…</footer>
+    </div>
+  </aside>
+
+  <main id="map" aria-label="Mapa de Montevideo"></main>
+
+  <script id="recoradar-config" type="application/json">{{ client_config|tojson }}</script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin=""></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

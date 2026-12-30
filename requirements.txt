@@ -1,0 +1,11 @@
+# RecoRadar MVD - probado con Python 3.12 en Windows
+Flask>=3.0,<4
+# Incluye dnspython, así que también acepta URIs mongodb+srv:// (MongoDB Atlas).
+pymongo>=4.9,<5
+pyproj>=3.6
+shapely>=2.0
+requests>=2.31
+python-dotenv>=1.0
+# Windows no trae la base de zonas horarias; zoneinfo la toma de este paquete.
+tzdata>=2024.1
+pytest>=8.0

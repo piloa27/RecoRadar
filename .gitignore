@@ -1,0 +1,51 @@
+# --- Secretos y configuración por máquina (cada PC tiene el suyo) ---
+.env
+.env.*
+!.env.example
+
+# --- Entornos virtuales (se recrean con requirements.txt) ---
+.venv/
+venv/
+env/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Flask ---
+instance/
+
+# --- Datos descargados de la IM (CSV de ~140 MB) y volcados de MongoDB ---
+# Por defecto van a %TEMP%\recoradar_cache; esto cubre un DATA_CACHE_DIR dentro del repo.
+recoradar_cache/
+data/
+dump/
+*.csv
+*.zip
+*.part
+*.meta.json
+
+# --- Logs ---
+*.log
+
+# --- Editores y herramientas ---
+.vscode/
+.idea/
+.claude/
+*.code-workspace
+
+# --- Windows / OneDrive ---
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+~$*
