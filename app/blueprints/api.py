@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import math
 import re
 from datetime import datetime, timedelta, timezone
@@ -211,10 +212,23 @@ def circuits():
 # --- Reportes de usuarios ---------------------------------------------------
 
 
+def client_ip() -> str:
+    """IP del visitante: de las cabeceras configuradas o, si no, de la conexión."""
+    for header in current_app.config["CLIENT_IP_HEADERS"]:
+        # En X-Forwarded-For puede venir una lista: el visitante es el primero.
+        candidate = request.headers.get(header, "").split(",")[0].strip()
+        if not candidate:
+            continue
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            continue
+    return request.remote_addr or "unknown"
+
+
 def _ip_hash() -> str:
     # No se guarda la IP: solo un hash con sal, suficiente para limitar abusos.
-    # Detrás de un proxy inverso hay que configurar ProxyFix para ver la IP real.
-    address = request.remote_addr or "unknown"
+    address = client_ip()
     secret = current_app.config["SECRET_KEY"]
     return hashlib.sha256(f"{secret}|{address}".encode()).hexdigest()[:32]
 

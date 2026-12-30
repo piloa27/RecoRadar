@@ -1,0 +1,33 @@
+# Blueprint de Render: describe el servicio para crearlo desde el repositorio
+# (New -> Blueprint). Ver la sección "Publicar en Render" del README.
+services:
+  - type: web
+    name: recoradar
+    runtime: python
+    plan: free
+    # La más cercana al cluster de MongoDB Atlas. NO se puede cambiar después
+    # de crear el servicio. Opciones: oregon, ohio, virginia, frankfurt, singapore.
+    region: virginia
+    buildCommand: pip install -r requirements.txt
+    # Las opciones de gunicorn están en gunicorn.conf.py. La versión de Python
+    # sale de .python-version.
+    startCommand: gunicorn wsgi:app
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      # Render la pide al crear el servicio: es la misma URI de Atlas del .env.
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: recoradar
+      - key: MONGO_TIMEOUT_MS
+        value: "10000"
+      # Render pone un proxy delante de la app: la IP del visitante llega en
+      # estas cabeceras. Sin esto, el límite de reportes sería compartido.
+      - key: CLIENT_IP_HEADERS
+        value: CF-Connecting-IP,X-Forwarded-For
+      # ADMIN_TOKEN no se define a propósito: /admin/sync queda deshabilitado.
+      # Los datos los actualiza GitHub Actions (.github/workflows/sync.yml).

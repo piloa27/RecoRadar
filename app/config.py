@@ -29,6 +29,10 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _list(name: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in os.environ.get(name, "").split(",") if part.strip())
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name, "").strip().lower()
     if not raw:
@@ -94,6 +98,12 @@ class BaseConfig:
     CONTAINERS_MAX_RESULTS = _int("CONTAINERS_MAX_RESULTS", 20000)
 
     # --- Reportes de usuarios ----------------------------------------------
+    # Cabeceras de las que tomar la IP del visitante, en orden de preferencia.
+    # Vacío = la IP de la conexión (correcto en local). Detrás de un proxy como
+    # el de Render la conexión es siempre la del proxy, y sin esto el límite de
+    # reportes se aplicaría a todos los visitantes juntos. Solo hay que
+    # confiar en estas cabeceras cuando la app NO es accesible salteando el proxy.
+    CLIENT_IP_HEADERS = _list("CLIENT_IP_HEADERS")
     REPORT_RATE_LIMIT_COUNT = _int("REPORT_RATE_LIMIT_COUNT", 5)
     REPORT_RATE_LIMIT_WINDOW_MIN = _int("REPORT_RATE_LIMIT_WINDOW_MIN", 10)
     REPORT_DEDUPE_WINDOW_MIN = _int("REPORT_DEDUPE_WINDOW_MIN", 15)

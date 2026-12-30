@@ -104,6 +104,35 @@ Para tener en cuenta:
 - Si la base tuviera datos de prueba (mock), la tarea falla a propósito en lugar de reemplazarlos.
 - Con el workflow activo ya no hace falta correr `flask sync` a mano ni programarlo en Windows.
 
+## Publicar en Render
+
+El repositorio ya trae lo necesario para [Render](https://render.com), que tiene un plan gratuito para apps como esta:
+
+- [render.yaml](render.yaml): describe el servicio (plan gratuito, comandos y variables).
+- [gunicorn.conf.py](gunicorn.conf.py): servidor de producción. `flask run` es solo para desarrollo.
+- [.python-version](.python-version): fija Python 3.12 (Render usa por defecto una versión más nueva).
+
+Pasos, por única vez:
+
+1. En Atlas, **Network Access** tiene que permitir `0.0.0.0/0`.
+2. Entrá a <https://dashboard.render.com> con tu cuenta de GitHub.
+3. **New → Blueprint**, elegí el repositorio `RecoRadar`. Render lee `render.yaml`.
+4. Cuando pida el valor de `MONGO_URI`, pegá la misma URI de Atlas de tu `.env`.
+5. Confirmá. Render instala, arranca y muestra la dirección pública (`https://<nombre>.onrender.com`).
+
+Desde ahí, cada `git push` a `main` vuelve a publicar la app.
+
+Antes de crear el servicio, revisá `region` en `render.yaml`: conviene la más cercana a tu cluster de Atlas y **no se puede cambiar después**.
+
+Para tener en cuenta en el plan gratuito:
+
+- **Se duerme** a los 15 minutos sin visitas y tarda cerca de un minuto en despertar.
+- **512 MB de memoria y poca CPU:** alcanza para servir el mapa, no para correr `flask sync`. Por eso `/admin/sync` queda deshabilitado (no se define `ADMIN_TOKEN`) y los datos los actualiza GitHub Actions.
+- **IP de los visitantes:** Render pone un proxy delante de la app. `CLIENT_IP_HEADERS` (definida en `render.yaml`) indica de qué cabeceras tomar la IP real; sin eso, el límite de reportes se aplicaría a todos los visitantes juntos. No definas esa variable si la app es accesible sin pasar por un proxy, porque cualquiera podría falsear su IP.
+- **`SECRET_KEY`** la genera Render sola.
+
+El workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) corre los tests y prueba el arranque con gunicorn en Linux en cada `push`, porque gunicorn no existe para Windows y no se puede probar en tu PC.
+
 ## Tests
 
 ```powershell
@@ -149,6 +178,8 @@ Todo se configura con variables de entorno o con `.env`. Las más usadas:
 | `HISTORY_RETENTION_DAYS` | `90` | Días de levantes guardados |
 | `ESTIMATE_WINDOW_DAYS` | `56` | Ventana móvil de la estimación |
 | `GEOCODING_ENABLED` | `true` | Búsqueda de direcciones con Nominatim |
+| `HTTP_RETRIES` | `3` | Intentos por cada pedido a los servidores de la IM |
+| `CLIENT_IP_HEADERS` | vacío | Cabeceras con la IP del visitante; solo detrás de un proxy (ver "Publicar en Render") |
 
 La lista completa está en [.env.example](.env.example) y en [app/config.py](app/config.py).
 
@@ -157,6 +188,7 @@ La lista completa está en [.env.example](.env.example) y en [app/config.py](app
 | Método y ruta | Descripción |
 |---|---|
 | `GET /` | Mapa Leaflet |
+| `GET /healthz` | Chequeo de salud para el hosting (no consulta la base) |
 | `GET /api/containers?bbox=minLon,minLat,maxLon,maxLat&circuit_id=&include_stale=1&limit=` | GeoJSON de contenedores (`$geoWithin`) |
 | `GET /api/circuits?bbox=` | GeoJSON de polígonos de circuitos (`$geoIntersects` si hay `bbox`) |
 | `GET /api/containers/<container_id>/estimate` | Franja estimada, tabla por día de semana y turno declarado |
@@ -243,7 +275,11 @@ RecoRadar/
 │   ├── templates/index.html
 │   └── static/              css/app.css, js/app.js
 ├── tests/
+├── .github/workflows/       sync.yml (actualiza Atlas) y ci.yml (tests)
 ├── wsgi.py                  Punto de entrada
+├── gunicorn.conf.py         Servidor de producción (Linux)
+├── render.yaml              Definición del servicio en Render
+├── .python-version          Versión de Python para el hosting
 ├── requirements.txt
 ├── .env.example             Plantilla de configuración
 ├── .flaskenv                FLASK_APP (sin secretos, va a git)
@@ -255,7 +291,7 @@ RecoRadar/
 - La estimación depende de la regularidad real del servicio. En contenedores con recolección irregular la franja es ancha y la confianza baja.
 - El historial tiene un día de atraso y no registra más de un levante diario por contenedor.
 - Tres circuitos del dataset de levantes no tienen polígono publicado: se pueden filtrar, pero no se dibuja su zona.
-- El anti-spam de reportes es básico: tope por IP (5 cada 10 minutos) y deduplicación del mismo reporte por 15 minutos. Detrás de un proxy inverso hay que configurar `ProxyFix` para ver la IP real.
-- `flask run` es un servidor de desarrollo. Para publicarlo hace falta un servidor WSGI (en Windows, por ejemplo `waitress`), `APP_ENV=production` y un `SECRET_KEY` propio.
+- El anti-spam de reportes es básico: tope por IP (5 cada 10 minutos) y deduplicación del mismo reporte por 15 minutos. Detrás de un proxy inverso hay que definir `CLIENT_IP_HEADERS` para ver la IP real.
+- `flask run` es un servidor de desarrollo. En producción se usa gunicorn, que solo corre en Linux (ver "Publicar en Render").
 - El límite de 1 consulta por segundo a Nominatim se aplica por proceso. Las búsquedas de direcciones se envían a ese servicio de OpenStreetMap.
 - Leaflet y el plugin de clusters se cargan desde el CDN unpkg (con verificación de integridad), así que el navegador necesita Internet aun con datos mock.

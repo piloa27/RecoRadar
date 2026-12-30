@@ -6,6 +6,7 @@ MongoDB, esos tests se saltean y el resto corre igual.
 """
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
@@ -32,6 +33,8 @@ def app():
     try:
         client.admin.command("ping")
     except PyMongoError:
+        if os.environ.get("REQUIRE_MONGO"):
+            pytest.fail("REQUIRE_MONGO está definido y MongoDB no responde")
         pytest.skip("MongoDB no está disponible: se saltean los tests de integración")
     database = application.extensions["mongo_db"]
     ensure_indexes(database)

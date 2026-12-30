@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from flask import Blueprint, current_app, render_template
+from flask import Blueprint, current_app, jsonify, render_template
 
 from ..services.estimate import DISCLAIMER
 
 bp = Blueprint("main", __name__)
+
+
+@bp.get("/healthz")
+def healthz():
+    """Chequeo de salud para el hosting. No consulta la base a propósito."""
+    return jsonify({"status": "ok"})
 
 
 @bp.get("/")

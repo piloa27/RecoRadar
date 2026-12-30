@@ -1,0 +1,64 @@
+# Corre los tests y prueba el arranque de producción en Linux, que es donde
+# corre el hosting (gunicorn no existe para Windows).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests y arranque con gunicorn
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:8
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # Base descartable del propio runner: no usa Atlas ni el secreto MONGO_URI.
+      MONGO_URI: mongodb://localhost:27017
+      REQUIRE_MONGO: "1"
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Instalar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Tests
+        run: pytest
+
+      - name: Arranque de producción con gunicorn
+        env:
+          APP_ENV: production
+          SECRET_KEY: solo-para-ci
+          MONGO_DB_NAME: recoradar_ci
+          PORT: "10000"
+        run: |
+          gunicorn wsgi:app &
+          for attempt in $(seq 1 30); do
+            curl -fsS "http://localhost:$PORT/healthz" && break
+            sleep 1
+          done
+          echo
+          curl -fsS "http://localhost:$PORT/healthz" > /dev/null
+          curl -fsS -o /dev/null -w "GET / -> HTTP %{http_code}\n" "http://localhost:$PORT/"
+          curl -fsS -o /dev/null -w "GET /api/meta -> HTTP %{http_code}\n" "http://localhost:$PORT/api/meta"
+          curl -fsS -o /dev/null -w "GET /api/containers -> HTTP %{http_code}\n" "http://localhost:$PORT/api/containers"
