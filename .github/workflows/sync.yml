@@ -1,0 +1,95 @@
+# Mantiene al día la base de MongoDB Atlas sin depender de ninguna PC prendida.
+#
+# Requiere el secreto MONGO_URI en el repositorio:
+#   Settings -> Secrets and variables -> Actions -> New repository secret
+# Opcional: la variable MONGO_DB_NAME (por defecto "recoradar").
+#
+# GitHub desactiva las tareas programadas de un repositorio público tras 60 días
+# sin actividad; se reactivan desde la pestaña Actions o con un commit.
+name: Sincronizar datos
+
+on:
+  schedule:
+    # Los horarios de cron van en UTC (Montevideo = UTC-3).
+    # 08:10 de Montevideo: sincronización completa. La IM publica el historial
+    # de levantes alrededor de las 07:30. Si cambiás esta línea, cambiá también
+    # FULL_CRON más abajo.
+    - cron: "10 11 * * *"
+    # Cada hora: estado de contenedores ("días sin levantar").
+    - cron: "25 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Tipo de sincronización"
+        type: choice
+        options:
+          - quick
+          - full
+        default: quick
+
+permissions:
+  contents: read
+
+# Nunca dos sincronizaciones a la vez: la segunda espera a que termine la primera.
+concurrency:
+  group: recoradar-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: flask sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MONGO_URI: ${{ secrets.MONGO_URI }}
+      MONGO_DB_NAME: ${{ vars.MONGO_DB_NAME || 'recoradar' }}
+      MONGO_TIMEOUT_MS: "20000"
+      FULL_CRON: "10 11 * * *"
+    steps:
+      - name: Verificar el secreto MONGO_URI
+        run: |
+          if [ -z "$MONGO_URI" ]; then
+            echo "::error::Falta el secreto MONGO_URI. Agregalo en Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Instalar Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Elegir tipo de sincronización
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MODE" = "full" ]; then
+            mode=full
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" = "$FULL_CRON" ]; then
+            mode=full
+          else
+            mode=quick
+          fi
+          echo "Modo elegido: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # Sin --yes a propósito: si la base tuviera datos de prueba (mock), la
+      # tarea falla en lugar de borrarlos sin preguntar.
+      - name: Sincronizar con el CKAN de la Intendencia
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          if [ "$MODE" = "full" ]; then
+            flask sync
+          else
+            flask sync --quick
+          fi

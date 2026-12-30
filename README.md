@@ -80,6 +80,28 @@ La IM actualiza el estado de los contenedores cada hora y el historial una vez p
 
 Cambiar entre datos reales y de prueba en la misma base borra contenedores, circuitos, historial y reportes; la CLI pide confirmación antes.
 
+## Actualización automática con GitHub Actions
+
+Si la base está en MongoDB Atlas, el repositorio puede mantenerla al día solo, sin ninguna PC prendida. El workflow [.github/workflows/sync.yml](.github/workflows/sync.yml) corre:
+
+- cada hora, `flask sync --quick` (estado de los contenedores);
+- todos los días a las 08:10 de Montevideo, `flask sync` (historial de levantes).
+
+Para activarlo, por única vez:
+
+1. En GitHub, abrí el repositorio y andá a **Settings → Secrets and variables → Actions**.
+2. Tocá **New repository secret**, poné de nombre `MONGO_URI` y de valor la misma URI de Atlas que usás en tu `.env`.
+3. En Atlas, **Network Access** tiene que permitir `0.0.0.0/0`, porque las máquinas de GitHub cambian de IP.
+
+Para probarlo sin esperar al horario: pestaña **Actions → Sincronizar datos → Run workflow**, eligiendo `quick` o `full`. Ahí mismo se ve el historial de corridas y el detalle de cada una.
+
+Para tener en cuenta:
+
+- En repositorios públicos GitHub Actions es gratis, pero las tareas programadas se desactivan tras 60 días sin actividad en el repositorio. Se reactivan desde la pestaña **Actions** o con un commit.
+- GitHub puede demorar las tareas programadas cuando tiene mucha carga; no corren al minuto exacto.
+- Si la base tuviera datos de prueba (mock), la tarea falla a propósito en lugar de reemplazarlos.
+- Con el workflow activo ya no hace falta correr `flask sync` a mano ni programarlo en Windows.
+
 ## Tests
 
 ```powershell
