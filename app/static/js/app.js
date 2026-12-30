@@ -12,6 +12,7 @@
     A: '#1c7ed6', B: '#ae3ec9', C: '#0ca678', CH: '#f08c00',
     D: '#e03131', E: '#4263eb', F: '#74b816', G: '#d6336c',
   };
+  const ZONE_COLOR = '#0b7285';
   const REPORT_LABELS = { passed: 'Pasó el camión', full: 'Está lleno', empty: 'Está vacío' };
   // Mismos umbrales que _confidence() en app/services/estimate.py.
   const CONFIDENCE_HELP = {
@@ -66,6 +67,11 @@
     timeZone: cfg.timezone, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
   });
   const fmtDateTime = (iso) => (iso ? dateTimeFmt.format(new Date(iso)) : null);
+  // Fecha de hoy en Montevideo como AAAA-MM-DD (el formato en-CA la da así).
+  const isoDayFmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: cfg.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  });
+  const todayIso = () => isoDayFmt.format(new Date());
 
   function colorForDays(days) {
     if (days === null || days === undefined) return '#868e96';
@@ -74,6 +80,8 @@
     if (days <= 6) return '#e8590c';
     return '#c92a2a';
   }
+  // Mismos colores, en el orden en que se dibujan en el anillo de los grupos.
+  const STATUS_COLORS = ['#2f9e44', '#e6a700', '#e8590c', '#c92a2a', '#868e96'];
 
   // --- Mapa ---------------------------------------------------------------
 
@@ -88,19 +96,63 @@
 
   L.tileLayer(cfg.tileUrl, { maxZoom: 19, attribution: cfg.tileAttribution }).addTo(map);
 
+  // Orden fijo de abajo hacia arriba: circuitos, zonas de Hogares Sustentables
+  // y contenedores (que quedan en el panel por defecto, z-index 400). Así un
+  // contenedor siempre se puede tocar aunque esté dentro de una zona.
+  map.createPane('circuits').style.zIndex = 380;
+  map.createPane('zones').style.zIndex = 390;
+
   const circuitsLayer = L.geoJSON(null, {
+    pane: 'circuits',
     style: (feature) => circuitStyle(feature, false),
     onEachFeature: (feature, layer) => {
       layer.on('click', (event) => openCircuitPopup(feature, event.latlng));
     },
   }).addTo(map);
 
+  // Ícono de grupo: un anillo con la proporción de cada color entre sus
+  // contenedores. El ícono por defecto del plugin pinta según la CANTIDAD
+  // (verde <10, amarillo <100, naranja), lo que se confunde con la leyenda.
+  function clusterIcon(group) {
+    const counts = new Map();
+    for (const marker of group.getAllChildMarkers()) {
+      const color = marker.options.fillColor;
+      counts.set(color, (counts.get(color) || 0) + 1);
+    }
+    const total = group.getChildCount();
+    const stops = [];
+    let seen = 0;
+    for (const color of STATUS_COLORS) {
+      const n = counts.get(color);
+      if (!n) continue;
+      const from = (seen / total) * 100;
+      seen += n;
+      stops.push(`${color} ${from.toFixed(2)}% ${((seen / total) * 100).toFixed(2)}%`);
+    }
+    const size = total < 10 ? 34 : total < 100 ? 40 : 46;
+    return L.divIcon({
+      html: `<div style="background:conic-gradient(${stops.join(', ')})"><span>${total}</span></div>`,
+      className: 'cluster-ring',
+      iconSize: L.point(size, size),
+    });
+  }
+
   const cluster = L.markerClusterGroup({
+    iconCreateFunction: clusterIcon,
     chunkedLoading: true,
     maxClusterRadius: 50,
     disableClusteringAtZoom: 17,
     spiderfyOnMaxZoom: false,
   }).addTo(map);
+
+  const zonesLayer = L.geoJSON(null, {
+    pane: 'zones',
+    style: { color: ZONE_COLOR, weight: 1.5, opacity: 0.9, dashArray: '5 4', fillColor: ZONE_COLOR, fillOpacity: 0.22 },
+    onEachFeature: (feature, layer) => {
+      layer.on('click', (event) => openZonePopup(feature.properties, event.latlng));
+    },
+  }).addTo(map);
+  let zonesMeta = null;
 
   const markers = new Map(); // container_id -> marcador
   const circuits = new Map(); // circuit_id -> propiedades
@@ -175,6 +227,45 @@
       }
     });
     resetContainers();
+  }
+
+  // --- Zonas de Hogares Sustentables --------------------------------------
+
+  async function loadZones() {
+    const data = await fetchJSON('/api/zones');
+    zonesMeta = data.meta;
+    zonesLayer.addData(data);
+  }
+
+  function openZonePopup(props, latlng) {
+    const inHome = props.kind === 'intradomiciliario';
+    const date = props.delivered_on ? props.delivered_on.split('-').reverse().join('/') : null;
+    const pending = Boolean(props.delivered_on) && props.delivered_on > todayIso();
+    const rows = [
+      ['Residuos mezclados', props.mixed_pickup],
+      ['Reciclables', props.recyclables_pickup],
+      [pending ? 'Entrega prevista' : 'Entrega', date],
+      ['Hogares', props.households],
+      ['Contenedores retirados de la calle', props.removed_containers],
+      ['Dirección', props.address],
+      ['Límites', props.boundaries],
+      ['Equipamiento', props.equipment],
+      ['Islas de reciclables', props.recycling_points],
+    ].filter(([, value]) => value);
+
+    const box = document.createElement('div');
+    box.className = 'popup zone';
+    box.innerHTML = `
+      <h2>${esc(props.name)}</h2>
+      <p class="sub">Programa Hogares Sustentables · ${inHome ? 'contenedores en cada hogar' : 'contenedores dentro del predio'}</p>
+      <p>${pending
+        ? 'La IM anunció la entrega de contenedores para usar dentro de los hogares de esta zona. Después retira los de la calle.'
+        : `Acá los residuos se sacan en contenedores que están dentro de ${inHome ? 'cada hogar' : 'el predio'}: la IM retira los de la calle.`}</p>
+      ${rows.length ? `<table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</tbody></table>` : ''}
+      <p class="disclaimer">Días y horarios declarados por la IM en el mapa del programa${zonesMeta?.synced_at ? `, leídos el ${esc(fmtDateTime(zonesMeta.synced_at))}` : ''}. No son una estimación de RecoRadar.${zonesMeta?.source_url ? ` <a href="${esc(zonesMeta.source_url)}" target="_blank" rel="noopener noreferrer">Ver el programa</a>` : ''}</p>`;
+    // El margen izquierdo evita que el título quede debajo de los botones de zoom.
+    L.popup({ maxWidth: 340, minWidth: 240, maxHeight: Math.max(240, map.getSize().y - 90), autoPanPaddingTopLeft: [56, 10] })
+      .setLatLng(latlng).setContent(box).openOn(map);
   }
 
   // --- Contenedores -------------------------------------------------------
@@ -468,6 +559,9 @@
       if (meta.live_feed_at) lines.push(`Estado de contenedores: ${esc(fmtDateTime(meta.live_feed_at))}.`);
       if (meta.history_snapshot_at) lines.push(`Historial de levantes hasta: ${esc(fmtDateTime(meta.history_snapshot_at))}.`);
       lines.push(`${esc(meta.counts.containers)} contenedores · ${esc(meta.counts.circuits)} circuitos.`);
+      if (meta.counts.zones) {
+        lines.push(`${esc(meta.counts.zones)} zonas de Hogares Sustentables${meta.zones_synced_at ? ` (mapa de la IM leído el ${esc(fmtDateTime(meta.zones_synced_at))})` : ''}.`);
+      }
       el.innerHTML = lines.join('<br>');
     } catch (err) {
       el.textContent = err.message;
@@ -489,6 +583,9 @@
   $('layer-circuits').addEventListener('change', (event) => {
     if (event.target.checked) map.addLayer(circuitsLayer); else map.removeLayer(circuitsLayer);
   });
+  $('layer-zones').addEventListener('change', (event) => {
+    if (event.target.checked) map.addLayer(zonesLayer); else map.removeLayer(zonesLayer);
+  });
   $('panel-toggle').addEventListener('click', (event) => {
     const collapsed = $('panel').classList.toggle('collapsed');
     event.target.textContent = collapsed ? 'Mostrar' : 'Ocultar';
@@ -499,5 +596,6 @@
   setupSearch();
   loadMeta();
   loadCircuits().catch((err) => setStatus(err.message, true));
+  loadZones().catch((err) => setStatus(err.message, true));
   loadContainers();
 })();

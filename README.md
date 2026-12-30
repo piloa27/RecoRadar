@@ -69,7 +69,7 @@ flask run
 
 | Comando | Qué trae | Demora aprox. |
 |---|---|---|
-| `flask sync` | Todo: contenedores, circuitos, estado actual e historial de levantes | 4 min la primera vez, menos de 1 min después |
+| `flask sync` | Todo: contenedores, circuitos, estado actual, historial de levantes y zonas de Hogares Sustentables | 4 min la primera vez, menos de 1 min después |
 | `flask sync --quick` | Solo contenedores, circuitos y "días sin levantar" | 30 s |
 | `flask sync --seed-mock` | Datos de prueba, sin red | 5 s |
 | `flask init-db` | Solo crea los índices | 1 s |
@@ -78,14 +78,14 @@ La sincronización completa descarga un CSV de unos 140 MB a `%TEMP%\recoradar_c
 
 La IM actualiza el estado de los contenedores cada hora y el historial una vez por día. Para mantener los datos al día alcanza con programar `flask sync --quick` cada hora y `flask sync` una vez por día en el Programador de tareas de Windows, usando `.venv\Scripts\python.exe -m flask sync` como comando e "Iniciar en" la carpeta del proyecto.
 
-Cambiar entre datos reales y de prueba en la misma base borra contenedores, circuitos, historial y reportes; la CLI pide confirmación antes.
+Cambiar entre datos reales y de prueba en la misma base borra contenedores, circuitos, zonas, historial y reportes; la CLI pide confirmación antes.
 
 ## Actualización automática con GitHub Actions
 
 Si la base está en MongoDB Atlas, el repositorio puede mantenerla al día solo, sin ninguna PC prendida. El workflow [.github/workflows/sync.yml](.github/workflows/sync.yml) corre:
 
 - cada hora, `flask sync --quick` (estado de los contenedores);
-- todos los días a las 08:10 de Montevideo, `flask sync` (historial de levantes).
+- todos los días a las 08:10 de Montevideo, `flask sync` (historial de levantes y zonas de Hogares Sustentables).
 
 Para activarlo, por única vez:
 
@@ -179,6 +179,7 @@ Todo se configura con variables de entorno o con `.env`. Las más usadas:
 | `ESTIMATE_WINDOW_DAYS` | `56` | Ventana móvil de la estimación |
 | `GEOCODING_ENABLED` | `true` | Búsqueda de direcciones con Nominatim |
 | `HTTP_RETRIES` | `3` | Intentos por cada pedido a los servidores de la IM |
+| `ZONES_KML_URL` | mapa de la IM | KML de las zonas de Hogares Sustentables; vacío = no usarlas |
 | `CLIENT_IP_HEADERS` | vacío | Cabeceras con la IP del visitante; solo detrás de un proxy (ver "Publicar en Render") |
 
 La lista completa está en [.env.example](.env.example) y en [app/config.py](app/config.py).
@@ -191,6 +192,7 @@ La lista completa está en [.env.example](.env.example) y en [app/config.py](app
 | `GET /healthz` | Chequeo de salud para el hosting (no consulta la base) |
 | `GET /api/containers?bbox=minLon,minLat,maxLon,maxLat&circuit_id=&include_stale=1&limit=` | GeoJSON de contenedores (`$geoWithin`) |
 | `GET /api/circuits?bbox=` | GeoJSON de polígonos de circuitos (`$geoIntersects` si hay `bbox`) |
+| `GET /api/zones` | GeoJSON de las zonas de Hogares Sustentables, con los días y horarios que declara la IM |
 | `GET /api/containers/<container_id>/estimate` | Franja estimada, tabla por día de semana y turno declarado |
 | `POST /api/reports` | Reporte de usuario: `{"container_id", "report_type": "passed"\|"full"\|"empty", "note"?}` |
 | `GET /api/geocode?q=` | Búsqueda de direcciones (Nominatim, con caché) |
@@ -225,6 +227,17 @@ Cosas que no son obvias y condicionan el diseño:
 - **Solo contenedores y circuitos necesitan reproyección** de SIRGAS2000 / UTM 21S (EPSG:31981) a WGS84 (EPSG:4326). Se hace con `pyproj` y `shapely`.
 - **El historial no trae eventos sino fotos diarias** con el campo `ult_levante`. Los levantes se deducen de los valores distintos de ese campo, así que si un contenedor se levanta dos veces en un día solo se ve la última.
 
+### Zonas de Hogares Sustentables
+
+En el [programa Hogares Sustentables](https://montevideo.gub.uy/tipo/area-tematica/ambiente/limpieza/programa-hogares-sustentables) la IM entrega contenedores para usar dentro de cada casa ("intradomiciliarios") o dentro del predio de una cooperativa, complejo o edificio ("intraprediales") y retira los de la calle. Esas zonas explican buena parte de los huecos sin contenedores del mapa, así que se dibujan como una capa aparte; al tocar una se ven los días y horarios de recolección que declara la IM.
+
+- **No están en el CKAN.** La IM las mantiene a mano en un mapa de Google My Maps, que se baja como KML (`ZONES_KML_URL`). No tiene una licencia de datos abiertos declarada como el resto.
+- **El formato es frágil:** nombres de campo con espacios de más, carpetas casi repetidas y valores de texto libre ("340 (entre las 5 zonas)"). Se guarda la fecha de entrega cuando se entiende y el resto como texto. Si la IM reorganiza el mapa puede hacer falta ajustar [app/services/zones.py](app/services/zones.py).
+- **El mapa manda:** en cada sincronización completa las zonas se reemplazan por las del mapa. Si la descarga falla o viene vacía, se conservan las anteriores y el sync deja un aviso en vez de fallar.
+- **Los días y horarios son declarados, no medidos.** La IM no publica levantes de estos contenedores, así que acá no hay franja estimada.
+- Una zona recién entregada puede seguir mostrando contenedores de calle por unos días, hasta que la IM los retira y actualiza sus datos.
+- **Un hueco fuera de estas zonas no implica contenedores en el hogar:** también puede ser zona rural, un parque o un área industrial.
+
 ## Cómo se calcula la franja
 
 Código en [app/services/estimate.py](app/services/estimate.py).
@@ -242,6 +255,7 @@ La columna "Semanas" del popup es la proporción de semanas de la ventana en que
 - `containers`: `container_id`, `circuit_id`, `position`, `frequency` (turno declarado), `location` (Point, índice `2dsphere`), `days_without_pickup`, `status_at`, `in_live_feed`, `inactive`, `last_pickup_at`, `stale`, `updated_at`
 - `circuits`: `circuit_id`, `name`, `municipio`, `frequency`, `geometry` (Polygon o MultiPolygon, índice `2dsphere`), `container_count`, `updated_at`
 - `pickup_history`: `container_id`, `circuit_id`, `collected_at` (UTC), `weekday` (0 = lunes, hora de Montevideo), `local_minute`, `source` (`ckan` o `crowdsourced`). Índice único `(container_id, collected_at, source)` para el upsert idempotente, más índices de ventana móvil.
+- `zones`: `zone_id` (derivado del tipo, el nombre y la ubicación: el mapa no trae uno), `name`, `kind` (`intradomiciliario` o `intrapredial`), `geometry`, `delivered_on` (`AAAA-MM-DD` o nulo), y como texto `households`, `removed_containers`, `equipment`, `mixed_pickup`, `recyclables_pickup`, `address`, `boundaries`, `recycling_points`
 - `user_reports`: `container_id`, `circuit_id`, `reported_at`, `report_type`, `note`, `ip_hash`
 - `geocode_cache`: resultados de Nominatim, con vencimiento a los 30 días (índice TTL)
 - `sync_state`: estado de la última sincronización
@@ -265,6 +279,7 @@ RecoRadar/
 │   ├── services/
 │   │   ├── ckan.py          Cliente CKAN y descargas
 │   │   ├── parsers.py       Lectura de los CSV de la IM
+│   │   ├── zones.py         Lectura del KML de Hogares Sustentables
 │   │   ├── geo.py           UTM 21S -> WGS84, geometrías
 │   │   ├── ingest.py        Normalización y upsert
 │   │   ├── estimate.py      Estimación estadística
@@ -290,6 +305,7 @@ RecoRadar/
 
 - La estimación depende de la regularidad real del servicio. En contenedores con recolección irregular la franja es ancha y la confianza baja.
 - El historial tiene un día de atraso y no registra más de un levante diario por contenedor.
+- Las zonas de Hogares Sustentables salen de un mapa que la IM edita a mano, sin formato garantizado (ver "De dónde salen los datos"). De las islas de reciclables solo se muestra el texto de cada zona, no los puntos en el mapa.
 - Tres circuitos del dataset de levantes no tienen polígono publicado: se pueden filtrar, pero no se dibuja su zona.
 - El anti-spam de reportes es básico: tope por IP (5 cada 10 minutos) y deduplicación del mismo reporte por 15 minutos. Detrás de un proxy inverso hay que definir `CLIENT_IP_HEADERS` para ver la IP real.
 - `flask run` es un servidor de desarrollo. En producción se usa gunicorn, que solo corre en Linux (ver "Publicar en Render").

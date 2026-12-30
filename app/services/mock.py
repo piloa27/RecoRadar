@@ -2,7 +2,8 @@
 
 Genera los cuatro archivos con el MISMO formato crudo que publica la IM
 (incluido UTM 21S y campos rellenos con espacios), de modo que pasan por los
-mismos parsers y la misma reproyección que los datos reales.
+mismos parsers y la misma reproyección que los datos reales. También arma un
+KML de zonas de Hogares Sustentables con las rarezas del mapa real.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import io
 import random
 from bisect import bisect_right
 from datetime import datetime, time, timedelta, timezone, tzinfo
+from xml.sax.saxutils import escape
 
 from .geo import utm_to_wgs84, wgs84_to_utm
 from .ingest import RawDataset
@@ -33,6 +35,67 @@ SCHEDULES = [
 
 def _fmt(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _kml_placemark(name: str, data: dict[str, str], box: tuple[float, float, float, float]) -> str:
+    """Un rectángulo (en metros UTM) como Placemark, con los campos del mapa real."""
+    x0, y0, x1, y1 = box
+    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+    coordinates = " ".join("{},{},0".format(*utm_to_wgs84(x, y)) for x, y in ring)
+    fields = "".join(
+        f'<Data name="{escape(key)}"><value>{escape(value)}</value></Data>'
+        for key, value in data.items()
+    )
+    return (
+        f"<Placemark><name>{escape(name)}</name><ExtendedData>{fields}</ExtendedData>"
+        "<Polygon><outerBoundaryIs><LinearRing>"
+        f"<coordinates>{coordinates}</coordinates>"
+        "</LinearRing></outerBoundaryIs></Polygon></Placemark>"
+    )
+
+
+def build_mock_zones_kml(origin_x: float, origin_y: float) -> bytes:
+    """Dos zonas al este de la grilla de circuitos: un barrio y una cooperativa."""
+    east = origin_x + GRID_COLUMNS * CELL_WIDTH_M + 60
+    barrio = _kml_placemark(
+        "Barrio de prueba",
+        {
+            "Fecha de entrega": "09/04/2024",
+            "Hogares ": "1.144",
+            "Contenedores retirados de la vía pública": "34",
+            "Equipamiento entregado": (
+                "- Contenedores intradomiciliarios para materiales reciclables.\n"
+                "- Contenedores intradomiciliarios para residuos mezclados."
+            ),
+            "Recolección de materiales reciclables": "Viernes a partir de las 14 h. ",
+            "Recolección de residuos mezclados": "Lunes y jueves a partir de las 13.30 h.",
+            "Limitantes del área comprendida ": "Todo",
+            "Grupos de WhatsApp": "https://chat.whatsapp.com/no-se-guarda",
+        },
+        (east, origin_y, east + 500, origin_y + 500),
+    )
+    cooperativa = _kml_placemark(
+        "Cooperativa de prueba",
+        {
+            "Fecha de entrega": "a confirmar",
+            "Hogares ": "40 (entre las 2 zonas)",
+            "Contenedores retirados de la vía pública": "",
+            "Equipamiento entregado": "- Contenedores intraprediales para residuos mezclados.",
+            "Recolección de materiales reciclables": "-",
+            "Recolección de residuos mezclados": "Martes, jueves y sábados - turno matutino\xa0",
+            "Dirección ": "Calle Falsa 123",
+        },
+        (east + 100, origin_y + 100, east + 180, origin_y + 180),
+    )
+    municipio = _kml_placemark("Límites del Municipio B", {"municipio": "B"}, (east, origin_y, east + 900, origin_y + 900))
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Hogares Sustentables</name>'
+        f"<Folder><name>Municipios</name>{municipio}</Folder>"
+        f"<Folder><name>Hogares intraprediales.</name>{cooperativa}</Folder>"
+        f"<Folder><name>Hogares intradomiciliarios</name>{barrio}</Folder>"
+        "</Document></kml>"
+    ).encode("utf-8")
 
 
 def build_mock_dataset(now: datetime | None = None, tz: tzinfo = timezone.utc, seed: int = 42) -> RawDataset:
@@ -125,4 +188,5 @@ def build_mock_dataset(now: datetime | None = None, tz: tzinfo = timezone.utc, s
         circuits_text="\n".join(circuits_csv) + "\n",
         live_stream=io.StringIO("\n".join(live_csv) + "\n"),
         history_streams=[io.StringIO("\n".join(history_csv) + "\n")],
+        zones_kml=build_mock_zones_kml(origin_x, origin_y),
     )

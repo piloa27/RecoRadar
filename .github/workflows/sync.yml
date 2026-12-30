@@ -81,6 +81,7 @@ jobs:
           check "API CKAN" "https://ckan.montevideo.gub.uy/api/3/action/package_show?id=informacion-de-levantes-de-contenedores-domiciliarios"
           check "Feed de 24 h" "https://ckan-data.montevideo.gub.uy/vistas/levantes-contenedores?format=csv"
           check "ZIP de circuitos" "https://datos-abiertos.montevideo.gub.uy/Circuitos_recoleccion.zip"
+          check "Mapa de Hogares Sustentables" "https://www.google.com/maps/d/kml?mid=1IkgKWP0tyeHbtZVii11NnU0tiJc3aNc&forcekml=1"
 
       - name: Elegir tipo de sincronización
         id: mode

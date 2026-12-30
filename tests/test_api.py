@@ -79,6 +79,50 @@ def test_circuits_are_polygons_with_counts(client):
     assert client.get("/api/circuits?bbox=-56.45,-34.75,-56.40,-34.70").get_json()["features"] == []
 
 
+def test_zones_geojson_from_the_program_map(client):
+    data = client.get("/api/zones").get_json()
+    assert data["type"] == "FeatureCollection"
+    assert data["meta"]["count"] == 2 and data["meta"]["synced_at"]
+    assert data["meta"]["source_url"].startswith("https://montevideo.gub.uy/")
+    # Primero el barrio y después el predio, para que este quede dibujado encima.
+    barrio, cooperativa = data["features"]
+    assert barrio["properties"]["kind"] == "intradomiciliario"
+    assert barrio["properties"]["name"] == "Barrio de prueba"
+    assert barrio["properties"]["delivered_on"] == "2024-04-09"
+    assert barrio["properties"]["mixed_pickup"].startswith("Lunes y jueves")
+    assert barrio["geometry"]["type"] == "Polygon"
+    assert cooperativa["properties"]["kind"] == "intrapredial"
+    assert cooperativa["properties"]["recyclables_pickup"] is None
+    assert "source" not in barrio["properties"] and "updated_at" not in barrio["properties"]
+
+
+def test_zones_follow_the_map_and_survive_a_broken_download(app, database):
+    from app.services.ingest import RawDataset, apply_dataset
+    from app.services.mock import MOCK_CENTER, build_mock_zones_kml
+    from app.services.geo import wgs84_to_utm
+
+    kml = build_mock_zones_kml(*wgs84_to_utm(*MOCK_CENTER))
+    try:
+        # La IM renombra una zona y saca la otra del mapa.
+        changed = kml.replace("Barrio de prueba".encode(), "Barrio renombrado".encode())
+        changed = changed.replace("Hogares intraprediales.".encode(), "Otra carpeta".encode())
+        summary = apply_dataset(database, app.config, RawDataset(kind="mock", zones_kml=changed))
+        assert summary["zones"] == {"saved": 1, "new": 1, "removed": 2, "skipped": 0}
+        assert [z["name"] for z in database.zones.find()] == ["Barrio renombrado"]
+
+        # Una respuesta que no es el mapa deja lo guardado como estaba y avisa.
+        summary = apply_dataset(database, app.config, RawDataset(kind="mock", zones_kml=b"<html/>"))
+        assert "zones" not in summary and "Zonas de Hogares Sustentables" in summary["warnings"][0]
+        assert database.zones.count_documents({}) == 1
+
+        # Sin KML (sincronización rápida) las zonas no se tocan.
+        summary = apply_dataset(database, app.config, RawDataset(kind="mock"))
+        assert "zones" not in summary and database.zones.count_documents({}) == 1
+    finally:
+        apply_dataset(database, app.config, RawDataset(kind="mock", zones_kml=kml))
+    assert database.zones.count_documents({}) == 2
+
+
 def test_estimate_from_history(client):
     data = client.get(f"/api/containers/{WITH_HISTORY}/estimate").get_json()
     assert data["container"]["circuit_id"] == CIRCUIT
@@ -205,6 +249,7 @@ def test_meta(client):
     assert meta["dataset"] == "mock"
     assert meta["counts"]["containers"] == 228 and meta["counts"]["containers_stale"] == 12
     assert meta["counts"]["circuits"] == 6
+    assert meta["counts"]["zones"] == 2 and meta["zones_synced_at"]
     assert meta["live_feed_at"] and meta["history_snapshot_at"]
     assert datetime.fromisoformat(meta["last_sync_at"]).astimezone(timezone.utc) <= datetime.now(timezone.utc)
 

@@ -95,12 +95,38 @@ class CkanClient:
 
     # -- Descargas -----------------------------------------------------------
 
-    def _check_url(self, url: str) -> None:
+    def _check_url(self, url: str, suffixes: tuple[str, ...] | None = None) -> None:
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-        suffix = self.allowed_host_suffix.lower()
-        if parsed.scheme != "https" or not (host == suffix or host.endswith("." + suffix)):
+        allowed = [s.lower() for s in (suffixes or (self.allowed_host_suffix,))]
+        if parsed.scheme != "https" or not any(
+            host == suffix or host.endswith("." + suffix) for suffix in allowed
+        ):
             raise CkanError(f"URL de recurso fuera del dominio permitido: {url}")
+
+    def get_bytes(
+        self, url: str, what: str, allowed_host_suffixes: tuple[str, ...], max_bytes: int
+    ) -> bytes:
+        """Baja a memoria un recurso chico que no vive en los servidores de la IM.
+
+        Se controla el dominio pedido y el dominio final (por si hay una
+        redirección) y se corta si el archivo supera `max_bytes`.
+        """
+        self._check_url(url, allowed_host_suffixes)
+
+        def fetch() -> bytes:
+            with self.session.get(url, stream=True, timeout=self.timeout) as response:
+                response.raise_for_status()
+                self._check_url(response.url, allowed_host_suffixes)
+                chunks, size = [], 0
+                for chunk in response.iter_content(chunk_size=256 * 1024):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise CkanError(f"{what}: el archivo supera {max_bytes} bytes")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+
+        return self._with_retries(fetch, what)
 
     def download(self, url: str, filename: str, version: str | None = None) -> Path:
         """Descarga en streaming a la carpeta de caché.

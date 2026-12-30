@@ -41,6 +41,10 @@ def ensure_indexes(database: Database, geocode_cache_days: int = 30) -> None:
     circuits.create_index([("circuit_id", ASCENDING)], unique=True)
     circuits.create_index([("geometry", GEOSPHERE)])
 
+    # Zonas de Hogares Sustentables: son pocas y se piden todas juntas, así que
+    # no llevan índice geográfico (que además rechazaría polígonos dudosos).
+    database.zones.create_index([("zone_id", ASCENDING)], unique=True)
+
     history = database.pickup_history
     # Clave natural del levante: hace que la ingesta sea un upsert idempotente.
     history.create_index(

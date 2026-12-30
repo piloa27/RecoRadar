@@ -82,6 +82,21 @@ class BaseConfig:
         "DATA_CACHE_DIR", str(Path(tempfile.gettempdir()) / "recoradar_cache")
     )
 
+    # --- Programa Hogares Sustentables -------------------------------------
+    # Zonas donde la IM entregó contenedores para usar dentro del hogar o del
+    # predio y retiró los de la calle. No están en el CKAN: la IM las publica
+    # en un mapa de Google My Maps, que se baja como KML. Vacío = no se usan.
+    ZONES_KML_URL = os.environ.get(
+        "ZONES_KML_URL",
+        "https://www.google.com/maps/d/kml?mid=1IkgKWP0tyeHbtZVii11NnU0tiJc3aNc&forcekml=1",
+    ).strip()
+    ZONES_ALLOWED_HOST_SUFFIXES = ("google.com", "googleusercontent.com")
+    ZONES_KML_MAX_BYTES = 30 * 1024 * 1024
+    ZONES_PROGRAM_URL = (
+        "https://montevideo.gub.uy/tipo/area-tematica/ambiente/limpieza/"
+        "programa-hogares-sustentables"
+    )
+
     # --- Datos y estimación ------------------------------------------------
     LOCAL_TIMEZONE = "America/Montevideo"
     # Días de historial de levantes que se guardan en MongoDB.

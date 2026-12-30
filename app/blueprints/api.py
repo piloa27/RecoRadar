@@ -209,6 +209,58 @@ def circuits():
     return jsonify({"type": "FeatureCollection", "features": features})
 
 
+# --- Zonas de Hogares Sustentables ------------------------------------------
+
+_ZONE_FIELDS = (
+    "name",
+    "kind",
+    "delivered_on",
+    "households",
+    "removed_containers",
+    "equipment",
+    "mixed_pickup",
+    "recyclables_pickup",
+    "address",
+    "boundaries",
+    "recycling_points",
+)
+
+
+@bp.get("/zones")
+def zones():
+    """Zonas donde los contenedores están dentro del hogar o del predio.
+
+    Los días y horarios son los que declara la IM en el mapa del programa, no
+    una estimación.
+    """
+    database = get_db()
+    state = database.sync_state.find_one({"_id": "dataset"}) or {}
+    features = [
+        {
+            "type": "Feature",
+            "geometry": doc["geometry"],
+            "properties": {
+                "zone_id": doc["zone_id"],
+                **{field: doc.get(field) for field in _ZONE_FIELDS},
+            },
+        }
+        # Primero las zonas grandes (barrios): así los predios quedan dibujados
+        # encima y se pueden tocar.
+        for doc in database.zones.find({}, {"_id": 0}).sort([("kind", 1), ("name", 1)])
+    ]
+    return jsonify(
+        {
+            "type": "FeatureCollection",
+            "features": features,
+            "meta": {
+                "count": len(features),
+                "synced_at": _iso(state.get("zones_synced_at")),
+                "source_url": current_app.config["ZONES_PROGRAM_URL"],
+            },
+        }
+    )
+
+
 # --- Reportes de usuarios ---------------------------------------------------
 
 
@@ -379,12 +431,14 @@ def meta():
             "last_full_sync_at": _iso(state.get("last_full_sync_at")),
             "live_feed_at": _iso(state.get("live_feed_at")),
             "history_snapshot_at": _iso(state.get("history_snapshot_at")),
+            "zones_synced_at": _iso(state.get("zones_synced_at")),
             "sync_status": run.get("status"),
             "estimate_window_days": current_app.config["ESTIMATE_WINDOW_DAYS"],
             "counts": {
                 "containers": database.containers.count_documents({"stale": {"$ne": True}}),
                 "containers_stale": database.containers.count_documents({"stale": True}),
                 "circuits": database.circuits.estimated_document_count(),
+                "zones": database.zones.estimated_document_count(),
                 "pickup_history": database.pickup_history.estimated_document_count(),
                 "user_reports": database.user_reports.estimated_document_count(),
             },

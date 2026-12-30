@@ -2,7 +2,8 @@
 
 Dos modos:
 * "quick": contenedores, circuitos y feed de las últimas 24 h (segundos).
-* "full":  además el historial de levantes cuatrimestral (~140 MB por archivo).
+* "full":  además el historial de levantes cuatrimestral (~140 MB por archivo)
+            y las zonas del programa Hogares Sustentables.
 
 Correr dos veces la misma ingesta deja la base igual: todo son upserts sobre
 claves naturales (container_id, circuit_id, y container_id + collected_at + source).
@@ -16,7 +17,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Callable, Mapping, TextIO
 from zoneinfo import ZoneInfo
 
-from pymongo import UpdateOne
+from pymongo import ReplaceOne, UpdateOne
 from pymongo.database import Database
 from pymongo.errors import BulkWriteError, OperationFailure
 
@@ -41,6 +42,7 @@ from .parsers import (
     parse_local_timestamp,
     read_zip_csv,
 )
+from .zones import parse_zones_kml
 
 BATCH_SIZE = 5000
 # Al re-sincronizar se vuelven a mirar los levantes de los últimos días por si
@@ -59,6 +61,7 @@ class RawDataset:
     circuits_text: str | None = None  # Circuitos_recoleccion.csv
     live_stream: TextIO | None = None  # levantes de las últimas 24 h
     history_streams: list[TextIO] | None = None  # None = sincronización rápida
+    zones_kml: bytes | None = None  # mapa de Hogares Sustentables; None = no tocar
 
 
 def _noop(_: str) -> None:
@@ -82,7 +85,7 @@ def _bulk(collection, operations: list) -> int:
 
 
 def _reset_data(database: Database) -> None:
-    for name in ("containers", "circuits", "pickup_history", "user_reports"):
+    for name in ("containers", "circuits", "pickup_history", "user_reports", "zones"):
         database[name].delete_many({})
 
 
@@ -237,6 +240,25 @@ def upsert_pickups(
     return {"processed": len(operations), "new": inserted, "newest": newest}
 
 
+def upsert_zones(database: Database, zones: list[dict], kind: str, now: datetime) -> dict:
+    """Reemplaza las zonas de Hogares Sustentables por las del mapa vigente.
+
+    El mapa es la única fuente: lo que ya no figura en él se borra. Quien llama
+    garantiza que `zones` no viene vacío, así una descarga fallida no vacía nada.
+    """
+    operations = [
+        ReplaceOne(
+            {"zone_id": zone["zone_id"]},
+            {**zone, "source": kind, "updated_at": now},
+            upsert=True,
+        )
+        for zone in zones
+    ]
+    inserted = _bulk(database.zones, operations)
+    removed = database.zones.delete_many({"updated_at": {"$lt": now}}).deleted_count
+    return {"saved": len(operations), "new": inserted, "removed": removed}
+
+
 def refresh_stale(database: Database, now: datetime, stale_after_days: int) -> int:
     """Marca como "sin datos recientes" lo que no está en el feed ni tuvo levantes."""
     cutoff = now - timedelta(days=stale_after_days)
@@ -358,6 +380,19 @@ def apply_dataset(
         if candidates:
             new_state["history_max_collected_at"] = max(candidates)
 
+    if raw.zones_kml is not None:
+        try:
+            zones, skipped = parse_zones_kml(raw.zones_kml, config["CIRCUIT_SIMPLIFY_METERS"])
+        except ValueError as exc:
+            # Fuente mantenida a mano: si viene rota se conservan las zonas previas.
+            summary.setdefault("warnings", []).append(f"Zonas de Hogares Sustentables: {exc}")
+            log(f"AVISO: {summary['warnings'][-1]}")
+        else:
+            summary["zones"] = upsert_zones(database, zones, raw.kind, now)
+            summary["zones"]["skipped"] = skipped
+            new_state["zones_synced_at"] = now
+            log(f"Zonas de Hogares Sustentables guardadas: {summary['zones']['saved']}")
+
     summary["containers"]["stale"] = refresh_stale(database, now, config["STALE_AFTER_DAYS"])
     refresh_circuit_counts(database, schedules, now)
     database.sync_state.update_one({"_id": "dataset"}, {"$set": new_state}, upsert=True)
@@ -400,6 +435,24 @@ def sync_from_ckan(
         warnings.append(f"Contenedores/circuitos: {exc}")
         log(f"AVISO: {warnings[-1]}")
 
+    # Las zonas de Hogares Sustentables cambian pocas veces por semana: se bajan
+    # en la sincronización completa, o en la rápida si todavía no hay ninguna.
+    zones_kml = None
+    if config.get("ZONES_KML_URL") and (
+        mode == "full" or database.zones.find_one({}, {"_id": 1}) is None
+    ):
+        log("Descargando zonas de Hogares Sustentables...")
+        try:
+            zones_kml = client.get_bytes(
+                config["ZONES_KML_URL"],
+                "No se pudo descargar el mapa de Hogares Sustentables",
+                config["ZONES_ALLOWED_HOST_SUFFIXES"],
+                config["ZONES_KML_MAX_BYTES"],
+            )
+        except CkanError as exc:
+            warnings.append(f"Zonas de Hogares Sustentables: {exc}")
+            log(f"AVISO: {warnings[-1]}")
+
     package = client.package_show(config["CKAN_DATASET_PICKUPS"])
     log("Descargando levantes de las últimas 24 horas...")
     live_path = client.download(find_live_feed(package)["url"], "levantes_24h.csv")
@@ -433,8 +486,9 @@ def sync_from_ckan(
             circuits_text=circuits_text,
             live_stream=opened(live_path),
             history_streams=[opened(p) for p in history_paths] if history_paths is not None else None,
+            zones_kml=zones_kml,
         )
         summary = apply_dataset(database, config, raw, now=now, log=log)
     if warnings:
-        summary["warnings"] = warnings
+        summary["warnings"] = warnings + summary.get("warnings", [])
     return summary

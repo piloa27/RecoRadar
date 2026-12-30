@@ -138,6 +138,40 @@ def polygons_wkt_to_geojson(wkts: list[str], simplify_m: float = 3.0) -> dict | 
         if not geom.is_valid:
             geom = make_valid(geom)
         polygons.extend(_polygons(geom))
+    return _merge_utm_to_geojson(polygons, simplify_m)
+
+
+def lonlat_polygons_to_geojson(
+    polygons: list[tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]],
+    simplify_m: float = 3.0,
+) -> dict | None:
+    """Une polígonos dados en WGS84 como (anillo exterior, huecos) y los normaliza.
+
+    Sirve para fuentes que ya vienen en lon/lat (por ejemplo un KML): se pasan a
+    UTM para simplificar en metros y salen con las mismas garantías que los
+    circuitos (válidos, orientados y sin vértices repetidos).
+    """
+    transformer = _to_utm()
+
+    def project(coords: np.ndarray) -> np.ndarray:
+        x, y = transformer.transform(coords[:, 0], coords[:, 1])
+        return np.column_stack([x, y])
+
+    in_utm: list[Polygon] = []
+    for exterior, holes in polygons:
+        try:
+            geom = shapely.transform(Polygon(exterior, holes), project)
+        except Exception:
+            continue
+        if geom.is_empty:
+            continue
+        if not geom.is_valid:
+            geom = make_valid(geom)
+        in_utm.extend(_polygons(geom))
+    return _merge_utm_to_geojson(in_utm, simplify_m)
+
+
+def _merge_utm_to_geojson(polygons: list[Polygon], simplify_m: float) -> dict | None:
     if not polygons:
         return None
 
