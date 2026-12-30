@@ -9,14 +9,18 @@
 name: Sincronizar datos
 
 on:
-  schedule:
-    # Los horarios de cron van en UTC (Montevideo = UTC-3).
-    # 08:10 de Montevideo: sincronización completa. La IM publica el historial
-    # de levantes alrededor de las 07:30. Si cambiás esta línea, cambiá también
-    # FULL_CRON más abajo.
-    - cron: "10 11 * * *"
-    # Cada hora: estado de contenedores ("días sin levantar").
-    - cron: "25 * * * *"
+  # HORARIOS EN PAUSA: en la primera prueba el servidor de la Intendencia no le
+  # respondió a GitHub. Quedan comentados para no generar una falla (y un mail)
+  # por hora. Para reactivarlos, descomentar las tres líneas de "schedule".
+  #
+  # Los horarios de cron van en UTC (Montevideo = UTC-3).
+  # "10 11 * * *": 08:10 de Montevideo, sincronización completa. La IM publica
+  #   el historial alrededor de las 07:30. Debe coincidir con FULL_CRON más abajo.
+  # "25 * * * *": cada hora, estado de contenedores ("días sin levantar").
+  #
+  # schedule:
+  #   - cron: "10 11 * * *"
+  #   - cron: "25 * * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -64,6 +68,21 @@ jobs:
 
       - name: Instalar dependencias
         run: pip install -r requirements.txt
+
+      # Deja en la corrida una anotación por servidor de la IM: código HTTP y
+      # demora, o "000" si no respondió. Sirve para saber cuál bloquea a GitHub.
+      - name: Diagnóstico de red hacia la Intendencia
+        continue-on-error: true
+        env:
+          USER_AGENT: "RecoRadarMVD/0.1 (MVP educativo)"
+        run: |
+          check() {
+            result=$(curl -s -o /dev/null -m 25 -A "$USER_AGENT" -w "HTTP %{http_code} en %{time_total} s" "$2" || true)
+            echo "::notice title=Red::$1 -> ${result}"
+          }
+          check "API CKAN" "https://ckan.montevideo.gub.uy/api/3/action/package_show?id=informacion-de-levantes-de-contenedores-domiciliarios"
+          check "Feed de 24 h" "https://ckan-data.montevideo.gub.uy/vistas/levantes-contenedores?format=csv"
+          check "ZIP de circuitos" "https://datos-abiertos.montevideo.gub.uy/Circuitos_recoleccion.zip"
 
       - name: Elegir tipo de sincronización
         id: mode
