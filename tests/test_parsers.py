@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+import requests
 
 from app.services.ckan import (
     CkanClient,
@@ -147,6 +148,84 @@ def test_download_rejects_hosts_outside_the_intendencia(tmp_path):
     ):
         with pytest.raises(CkanError, match="dominio permitido"):
             client.download(url, "x.csv")
+
+
+class _FakeResponse:
+    def __init__(self, status=200, payload=None, body=b""):
+        self.status_code, self._payload, self._body = status, payload, body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+    def json(self):
+        return self._payload
+
+    def iter_content(self, chunk_size=1):
+        yield self._body
+
+
+class _FakeSession:
+    """Devuelve en orden las respuestas dadas; una excepción se lanza."""
+
+    def __init__(self, outcomes):
+        self.outcomes, self.calls, self.headers = list(outcomes), 0, {}
+
+    def get(self, *args, **kwargs):
+        self.calls += 1
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _client(tmp_path, outcomes, attempts=3):
+    client = CkanClient(
+        "https://ckan.montevideo.gub.uy/api/3/action", tmp_path, "test",
+        attempts=attempts, retry_wait_seconds=0,
+    )
+    client.session = _FakeSession(outcomes)
+    return client
+
+
+def test_package_show_retries_after_a_timeout(tmp_path):
+    ok = _FakeResponse(payload={"success": True, "result": {"name": "x"}})
+    client = _client(tmp_path, [requests.ReadTimeout("read timeout"), _FakeResponse(status=503), ok])
+    assert client.package_show("x") == {"name": "x"}
+    assert client.session.calls == 3
+
+
+def test_package_show_gives_up_after_the_configured_attempts(tmp_path):
+    client = _client(tmp_path, [requests.ReadTimeout("read timeout")] * 3)
+    with pytest.raises(CkanError, match="tras 3 intentos"):
+        client.package_show("x")
+    assert client.session.calls == 3
+
+
+def test_client_errors_are_not_retried(tmp_path):
+    client = _client(tmp_path, [_FakeResponse(status=404), _FakeResponse(payload={"success": True})])
+    with pytest.raises(CkanError, match="tras 1 intento"):
+        client.package_show("no-existe")
+    assert client.session.calls == 1
+
+
+def test_download_retries_and_leaves_no_partial_file(tmp_path):
+    url = "https://ckan-data.montevideo.gub.uy/x.csv"
+    client = _client(tmp_path, [requests.ConnectionError("corte"), _FakeResponse(body=b"a,b\n1,2\n")])
+    path = client.download(url, "x.csv")
+    assert path.read_bytes() == b"a,b\n1,2\n"
+    assert not (tmp_path / "x.csv.part").exists()
+
+    failing = _client(tmp_path, [requests.ConnectionError("corte")] * 2, attempts=2)
+    with pytest.raises(CkanError, match="tras 2 intentos"):
+        failing.download(url, "y.csv")
+    assert not (tmp_path / "y.csv").exists() and not (tmp_path / "y.csv.part").exists()
 
 
 def test_mock_dataset_uses_the_real_raw_formats():

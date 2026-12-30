@@ -82,9 +82,7 @@ Cambiar entre datos reales y de prueba en la misma base borra contenedores, circ
 
 ## Actualización automática con GitHub Actions
 
-> **Estado: en prueba, con los horarios en pausa.** En la primera corrida el servidor de la Intendencia no le respondió a GitHub (venció el tiempo de espera), aunque sí responde desde una PC en Uruguay. Por ahora el workflow solo se lanza a mano y deja un diagnóstico de red en cada corrida. Mientras tanto los datos se actualizan con `flask sync` desde una PC.
-
-Si la base está en MongoDB Atlas, el repositorio puede mantenerla al día solo, sin ninguna PC prendida. Con los horarios activos, el workflow [.github/workflows/sync.yml](.github/workflows/sync.yml) corre:
+Si la base está en MongoDB Atlas, el repositorio puede mantenerla al día solo, sin ninguna PC prendida. El workflow [.github/workflows/sync.yml](.github/workflows/sync.yml) corre:
 
 - cada hora, `flask sync --quick` (estado de los contenedores);
 - todos los días a las 08:10 de Montevideo, `flask sync` (historial de levantes).
@@ -101,6 +99,8 @@ Para tener en cuenta:
 
 - En repositorios públicos GitHub Actions es gratis, pero las tareas programadas se desactivan tras 60 días sin actividad en el repositorio. Se reactivan desde la pestaña **Actions** o con un commit.
 - GitHub puede demorar las tareas programadas cuando tiene mucha carga; no corren al minuto exacto.
+- Desde GitHub los servidores de la Intendencia responden más lento que desde Uruguay y a veces no contestan. Cada pedido se reintenta hasta 3 veces (`HTTP_RETRIES`), pero alguna corrida puede fallar igual: la siguiente la compensa, porque el sync es idempotente.
+- Las corridas manuales dejan además un diagnóstico de red (anotaciones "Red") con la demora de cada servidor de la IM.
 - Si la base tuviera datos de prueba (mock), la tarea falla a propósito en lugar de reemplazarlos.
 - Con el workflow activo ya no hace falta correr `flask sync` a mano ni programarlo en Windows.
 

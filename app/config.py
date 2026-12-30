@@ -69,6 +69,9 @@ class BaseConfig:
     CKAN_ALLOWED_HOST_SUFFIX = "montevideo.gub.uy"
     HTTP_USER_AGENT = os.environ.get("HTTP_USER_AGENT", "RecoRadarMVD/0.1 (MVP educativo)")
     HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 60)
+    # Los servidores de la IM a veces no responden desde fuera de Uruguay.
+    HTTP_RETRIES = _int("HTTP_RETRIES", 3)
+    HTTP_RETRY_WAIT_SECONDS = _float("HTTP_RETRY_WAIT_SECONDS", 10.0)
     # Los CSV cuatrimestrales pesan ~140 MB: van a la carpeta temporal del
     # sistema y no al proyecto, para no subirlos a git ni a OneDrive.
     DATA_CACHE_DIR = os.environ.get(

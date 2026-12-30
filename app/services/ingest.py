@@ -378,6 +378,8 @@ def sync_from_ckan(
         user_agent=config["HTTP_USER_AGENT"],
         timeout=config["HTTP_TIMEOUT"],
         allowed_host_suffix=config["CKAN_ALLOWED_HOST_SUFFIX"],
+        attempts=config["HTTP_RETRIES"],
+        retry_wait_seconds=config["HTTP_RETRY_WAIT_SECONDS"],
     )
     warnings: list[str] = []
 

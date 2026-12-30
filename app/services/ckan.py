@@ -3,21 +3,29 @@
 Los recursos de División Limpieza NO están cargados en el DataStore, así que
 `datastore_search` responde 400. El flujo es: `package_show` para descubrir las
 URLs vigentes y descarga del archivo completo.
+
+Los servidores de la IM responden rápido desde Uruguay, pero desde afuera (por
+ejemplo desde GitHub Actions) a veces demoran más de un minuto o no contestan.
+Por eso cada pedido se reintenta antes de darlo por fallado.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Callable, TypeVar
 from urllib.parse import urlparse
 
 import requests
 
 # "Levante contenedores 09-2026 -  12-2026"
 _PERIOD_RE = re.compile(r"(\d{2})-(\d{4})\s*-\s*(\d{2})-(\d{4})")
+
+T = TypeVar("T")
 
 
 class CkanError(RuntimeError):
@@ -41,25 +49,46 @@ class CkanClient:
         user_agent: str,
         timeout: int = 60,
         allowed_host_suffix: str = "montevideo.gub.uy",
+        attempts: int = 3,
+        retry_wait_seconds: float = 10.0,
     ):
         self.api_url = api_url.rstrip("/")
         self.cache_dir = Path(cache_dir)
         self.timeout = timeout
         self.allowed_host_suffix = allowed_host_suffix
+        self.attempts = max(1, attempts)
+        self.retry_wait_seconds = retry_wait_seconds
         self.session = requests.Session()
         self.session.headers["User-Agent"] = user_agent
+
+    def _with_retries(self, action: Callable[[], T], what: str) -> T:
+        """Ejecuta `action`, reintentando ante errores de red o del servidor."""
+        last_error: Exception | None = None
+        for attempt in range(1, self.attempts + 1):
+            try:
+                return action()
+            except (requests.RequestException, ValueError, OSError) as exc:
+                last_error = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                # Un 404 o un 403 no se arreglan reintentando.
+                if status is not None and 400 <= status < 500 and status not in (408, 429):
+                    break
+                if attempt < self.attempts:
+                    time.sleep(self.retry_wait_seconds * attempt)
+        tries = "intento" if attempt == 1 else "intentos"
+        raise CkanError(f"{what} (tras {attempt} {tries}): {last_error}") from last_error
 
     # -- API -----------------------------------------------------------------
 
     def package_show(self, dataset_id: str) -> dict:
-        try:
+        def request() -> dict:
             response = self.session.get(
                 f"{self.api_url}/package_show", params={"id": dataset_id}, timeout=self.timeout
             )
             response.raise_for_status()
-            payload = response.json()
-        except (requests.RequestException, ValueError) as exc:
-            raise CkanError(f"No se pudo consultar el dataset {dataset_id}: {exc}") from exc
+            return response.json()
+
+        payload = self._with_retries(request, f"No se pudo consultar el dataset {dataset_id}")
         if not payload.get("success"):
             raise CkanError(f"CKAN rechazó la consulta del dataset {dataset_id}")
         return payload["result"]
@@ -92,16 +121,20 @@ class CkanClient:
                 pass
 
         partial = self.cache_dir / (filename + ".part")
-        try:
+
+        def fetch() -> None:
             with self.session.get(url, stream=True, timeout=self.timeout) as response:
                 response.raise_for_status()
                 with open(partial, "wb") as handle:
                     for chunk in response.iter_content(chunk_size=1024 * 1024):
                         if chunk:
                             handle.write(chunk)
-        except (requests.RequestException, OSError) as exc:
+
+        try:
+            self._with_retries(fetch, f"No se pudo descargar {url}")
+        except CkanError:
             partial.unlink(missing_ok=True)
-            raise CkanError(f"No se pudo descargar {url}: {exc}") from exc
+            raise
         os.replace(partial, target)
         marker.write_text(json.dumps({"version": version, "url": url}), encoding="utf-8")
         return target

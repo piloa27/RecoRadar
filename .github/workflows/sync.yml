@@ -9,18 +9,14 @@
 name: Sincronizar datos
 
 on:
-  # HORARIOS EN PAUSA: en la primera prueba el servidor de la Intendencia no le
-  # respondió a GitHub. Quedan comentados para no generar una falla (y un mail)
-  # por hora. Para reactivarlos, descomentar las tres líneas de "schedule".
-  #
-  # Los horarios de cron van en UTC (Montevideo = UTC-3).
-  # "10 11 * * *": 08:10 de Montevideo, sincronización completa. La IM publica
-  #   el historial alrededor de las 07:30. Debe coincidir con FULL_CRON más abajo.
-  # "25 * * * *": cada hora, estado de contenedores ("días sin levantar").
-  #
-  # schedule:
-  #   - cron: "10 11 * * *"
-  #   - cron: "25 * * * *"
+  schedule:
+    # Los horarios de cron van en UTC (Montevideo = UTC-3).
+    # 08:10 de Montevideo: sincronización completa. La IM publica el historial
+    # de levantes alrededor de las 07:30. Si cambiás esta línea, cambiá también
+    # FULL_CRON más abajo.
+    - cron: "10 11 * * *"
+    # Cada hora: estado de contenedores ("días sin levantar").
+    - cron: "25 * * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -69,9 +65,11 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
-      # Deja en la corrida una anotación por servidor de la IM: código HTTP y
-      # demora, o "000" si no respondió. Sirve para saber cuál bloquea a GitHub.
+      # Solo en corridas manuales: deja una anotación por servidor de la IM con
+      # el código HTTP y la demora, o "000" si no respondió. Desde GitHub esos
+      # servidores responden lento y a veces no contestan; el sync reintenta.
       - name: Diagnóstico de red hacia la Intendencia
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         env:
           USER_AGENT: "RecoRadarMVD/0.1 (MVP educativo)"
