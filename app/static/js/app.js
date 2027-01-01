@@ -94,6 +94,9 @@
     maxBoundsViscosity: 0.8,
   }).setView(cfg.center, cfg.zoom);
 
+  const mobileLayout = window.matchMedia('(max-width: 720px)');
+  const isMobileLayout = () => getComputedStyle(document.body).getPropertyValue('--mobile-layout').trim() === '1';
+
   L.tileLayer(cfg.tileUrl, { maxZoom: 19, attribution: cfg.tileAttribution }).addTo(map);
 
   // Orden fijo de abajo hacia arriba: circuitos, zonas de Hogares Sustentables
@@ -101,6 +104,93 @@
   // contenedor siempre se puede tocar aunque esté dentro de una zona.
   map.createPane('circuits').style.zIndex = 380;
   map.createPane('zones').style.zIndex = 390;
+  map.createPane('userLocation').style.zIndex = 650;
+
+  let userLocationMarker = null;
+  let userAccuracyCircle = null;
+
+  function locationErrorMessage(error) {
+    if (error.code === 1) return 'El navegador no dio permiso para la ubicación. Permitilo y volvé a tocar el botón.';
+    if (error.code === 2) return 'No se pudo determinar tu ubicación. Revisá los servicios de ubicación del dispositivo.';
+    if (error.code === 3) return 'La ubicación demoró demasiado. Volvé a intentarlo.';
+    return 'No se pudo obtener tu ubicación. Volvé a intentarlo.';
+  }
+
+  function locateUser(button) {
+    if (!navigator.geolocation) {
+      const message = 'Este navegador no permite obtener la ubicación.';
+      button.title = message;
+      button.setAttribute('aria-label', message);
+      setStatus(message, true);
+      return;
+    }
+
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    button.title = 'Obteniendo tu ubicación…';
+    button.setAttribute('aria-label', 'Obteniendo tu ubicación');
+    setStatus('Obteniendo tu ubicación…');
+
+    navigator.geolocation.getCurrentPosition((position) => {
+      const point = L.latLng(position.coords.latitude, position.coords.longitude);
+      const accuracy = Math.max(position.coords.accuracy || 0, 10);
+      if (userLocationMarker) map.removeLayer(userLocationMarker);
+      if (userAccuracyCircle) map.removeLayer(userAccuracyCircle);
+
+      userAccuracyCircle = L.circle(point, {
+        pane: 'userLocation',
+        radius: accuracy,
+        color: '#1c7ed6',
+        weight: 1.5,
+        fillColor: '#1c7ed6',
+        fillOpacity: 0.14,
+      }).addTo(map);
+      userLocationMarker = L.circleMarker(point, {
+        pane: 'userLocation',
+        radius: 8,
+        color: '#ffffff',
+        weight: 3,
+        fillColor: '#1c7ed6',
+        fillOpacity: 1,
+      }).bindTooltip('Tu ubicación', { permanent: true, direction: 'top', offset: [0, -8], className: 'user-location-label' }).addTo(map);
+
+      if (!cityBounds.pad(0.5).contains(point)) map.setMaxBounds(null);
+      map.setView(point, Math.max(map.getZoom(), 16), { animate: true });
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.classList.add('has-location');
+      button.title = `Tu ubicación · precisión aproximada ${Math.round(accuracy)} m`;
+      button.setAttribute('aria-label', `Volver a mi ubicación. Precisión aproximada ${Math.round(accuracy)} metros`);
+      setStatus('Mapa centrado en tu ubicación.');
+    }, (error) => {
+      const message = locationErrorMessage(error);
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.title = message;
+      button.setAttribute('aria-label', message);
+      setStatus(message, true);
+      if (isMobileLayout()) {
+        $('panel').classList.remove('collapsed');
+        $('panel-toggle').textContent = 'Ocultar';
+        $('panel-toggle').setAttribute('aria-expanded', 'true');
+      }
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  }
+
+  const locationControl = L.control({ position: 'bottomright' });
+  locationControl.onAdd = () => {
+    const container = L.DomUtil.create('div', 'locate-control');
+    const button = L.DomUtil.create('button', 'locate-button', container);
+    button.type = 'button';
+    button.title = 'Ir a mi ubicación';
+    button.setAttribute('aria-label', 'Ir a mi ubicación');
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v4m0 12v4M2 12h4m12 0h4"></path></svg>';
+    L.DomEvent.disableClickPropagation(container);
+    L.DomEvent.disableScrollPropagation(container);
+    L.DomEvent.on(button, 'click', () => locateUser(button));
+    return container;
+  };
+  locationControl.addTo(map);
 
   const circuitsLayer = L.geoJSON(null, {
     pane: 'circuits',
@@ -129,7 +219,7 @@
       seen += n;
       stops.push(`${color} ${from.toFixed(2)}% ${((seen / total) * 100).toFixed(2)}%`);
     }
-    const size = total < 10 ? 34 : total < 100 ? 40 : 46;
+    const size = (total < 10 ? 34 : total < 100 ? 40 : 46) + (isMobileLayout() ? 6 : 0);
     return L.divIcon({
       html: `<div style="background:conic-gradient(${stops.join(', ')})"><span>${total}</span></div>`,
       className: 'cluster-ring',
@@ -329,7 +419,7 @@
     const [lon, lat] = feature.geometry.coordinates;
     const props = feature.properties;
     const marker = L.circleMarker([lat, lon], {
-      radius: 7,
+      radius: isMobileLayout() ? 9 : 7,
       color: '#ffffff',
       weight: 1.5,
       fillColor: colorForDays(props.days_without_pickup),
@@ -345,9 +435,15 @@
     const box = document.createElement('div');
     box.className = 'popup';
     box.innerHTML = `<h2>Contenedor</h2><p class="sub">${esc(containerId)}</p><p>Calculando estimación…</p>`;
-    // maxHeight: en pantallas bajas el popup hace scroll en vez de salirse del mapa.
-    const popup = L.popup({ maxWidth: 340, minWidth: 260, maxHeight: Math.max(240, map.getSize().y - 90) })
-      .setLatLng(latlng).setContent(box).openOn(map);
+    let popup = null;
+    if (isMobileLayout()) {
+      $('container-sheet-content').replaceChildren(box);
+      $('container-sheet').hidden = false;
+    } else {
+      // maxHeight: en pantallas bajas el popup hace scroll en vez de salirse del mapa.
+      popup = L.popup({ maxWidth: 340, minWidth: 260, maxHeight: Math.max(240, map.getSize().y - 90) })
+        .setLatLng(latlng).setContent(box).openOn(map);
+    }
     try {
       const data = await fetchJSON(`/api/containers/${encodeURIComponent(containerId)}/estimate`);
       box.innerHTML = renderEstimate(data);
@@ -355,7 +451,7 @@
     } catch (err) {
       box.innerHTML = `<h2>Contenedor</h2><p class="sub">${esc(containerId)}</p><p>${esc(err.message)}</p>`;
     }
-    popup.update();
+    if (popup) popup.update();
   }
 
   function confidenceTip(window, windowDays) {
@@ -588,10 +684,29 @@
   });
   $('panel-toggle').addEventListener('click', (event) => {
     const collapsed = $('panel').classList.toggle('collapsed');
-    event.target.textContent = collapsed ? 'Mostrar' : 'Ocultar';
+    event.target.textContent = collapsed ? (isMobileLayout() ? 'Mas info y filtros' : 'Mostrar') : 'Ocultar';
     event.target.setAttribute('aria-expanded', String(!collapsed));
     setTimeout(() => map.invalidateSize(), 50);
   });
+  $('container-sheet-close').addEventListener('click', () => {
+    $('container-sheet').hidden = true;
+  });
+
+  function syncMobileLayout() {
+    if (isMobileLayout()) {
+      $('panel').classList.add('collapsed');
+      $('panel-toggle').textContent = 'Mas info y filtros';
+      $('panel-toggle').setAttribute('aria-expanded', 'false');
+    } else {
+      $('panel-toggle').textContent = 'Ocultar';
+      $('panel-toggle').setAttribute('aria-expanded', 'true');
+      $('container-sheet').hidden = true;
+    }
+    markers.forEach((marker) => marker.setRadius(isMobileLayout() ? 9 : 7));
+    requestAnimationFrame(() => map.invalidateSize());
+  }
+  mobileLayout.addEventListener('change', syncMobileLayout);
+  syncMobileLayout();
 
   setupSearch();
   loadMeta();

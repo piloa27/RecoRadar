@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
-  <aside id="panel" aria-label="Controles del mapa">
+  <aside id="panel" class="collapsed" aria-label="Controles del mapa">
     <header class="brand">
       <h1>RecoRadar <span>MVD</span></h1>
       <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body">Ocultar</button>
@@ -67,6 +67,11 @@
       <footer id="meta">Cargando estado de los datos…</footer>
     </div>
   </aside>
+
+  <section id="container-sheet" class="container-sheet" aria-label="Detalle del contenedor" aria-live="polite" hidden>
+    <button id="container-sheet-close" class="secondary" type="button" aria-label="Cerrar detalle">×</button>
+    <div id="container-sheet-content"></div>
+  </section>
 
   <main id="map" aria-label="Mapa de Montevideo"></main>
 
