@@ -229,7 +229,9 @@ th .tip { border-bottom: 1px dotted var(--muted); }
     width: auto;
     height: auto;
     max-height: min(68dvh, 560px);
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     padding: 14px 16px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -239,7 +241,35 @@ th .tip { border-bottom: 1px dotted var(--muted); }
   }
   #panel.collapsed { max-height: none; padding: 10px 14px; border-radius: 0; }
   #panel-toggle { display: inline-block; min-height: 40px; padding: 8px 12px; font-size: 13px; color: var(--ink); background: #eef1f4; }
+  #panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #panel.collapsed #panel-body { display: none; }
+  .scroll-cue {
+    position: relative;
+    left: 50%;
+    display: block;
+    flex: none;
+    align-self: flex-start;
+    min-height: 0;
+    box-sizing: border-box;
+    width: 44px;
+    height: 30px;
+    margin: 4px 0 8px -22px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    background: #eef1f4;
+  }
+  .scroll-cue span {
+    display: block;
+    width: 9px;
+    height: 9px;
+    margin: -3px auto 0;
+    border-right: 2px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg);
+  }
+  #panel-scroll-cue[hidden], #container-sheet-scroll-cue[hidden] { display: none !important; }
   .brand h1 { font-size: 20px; }
   .tagline { margin-top: 5px; }
   .notice { margin-bottom: 10px; }
@@ -262,6 +292,7 @@ th .tip { border-bottom: 1px dotted var(--muted); }
     box-shadow: 0 -3px 18px rgba(31, 41, 51, 0.2);
   }
   #container-sheet-content {
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
@@ -273,11 +304,11 @@ th .tip { border-bottom: 1px dotted var(--muted); }
     z-index: 1;
     flex: none;
     align-self: flex-end;
-    width: 40px;
-    height: 40px;
-    margin: 8px 10px 0;
+    width: 34px;
+    height: 34px;
+    margin: 6px 8px 0;
     padding: 0;
-    font-size: 25px;
+    font-size: 20px;
     line-height: 1;
   }
   #container-sheet .popup h2 { padding-right: 34px; font-size: 17px; }

@@ -97,6 +97,44 @@
   const mobileLayout = window.matchMedia('(max-width: 720px)');
   const isMobileLayout = () => getComputedStyle(document.body).getPropertyValue('--mobile-layout').trim() === '1';
 
+  function refreshScrollCue(scroller, button, enabled) {
+    const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    button.hidden = !enabled || remaining <= 12;
+  }
+
+  function scrollForMore(scroller) {
+    scroller.scrollBy({ top: Math.max(scroller.clientHeight * 0.72, 160), behavior: 'smooth' });
+  }
+
+  function centerAboveMobileSheet(latlng) {
+    const size = map.getSize();
+    const current = map.latLngToContainerPoint(latlng);
+    const target = L.point(size.x / 2, Math.max(90, size.y * 0.18));
+    const offset = current.subtract(target);
+    if (Math.abs(offset.x) > 2 || Math.abs(offset.y) > 2) {
+      map.panBy(offset, { animate: true, duration: 0.25 });
+    }
+  }
+
+  function showMobileSheet(box, latlng) {
+    if (latlng) centerAboveMobileSheet(latlng);
+    $('container-sheet-content').replaceChildren(box);
+    $('container-sheet').hidden = false;
+    requestAnimationFrame(updateSheetScrollCue);
+  }
+
+  function updatePanelScrollCue() {
+    refreshScrollCue(
+      $('panel-body'),
+      $('panel-scroll-cue'),
+      isMobileLayout() && !$('panel').classList.contains('collapsed'),
+    );
+  }
+
+  function updateSheetScrollCue() {
+    refreshScrollCue($('container-sheet-content'), $('container-sheet-scroll-cue'), isMobileLayout() && !$('container-sheet').hidden);
+  }
+
   L.tileLayer(cfg.tileUrl, { maxZoom: 19, attribution: cfg.tileAttribution }).addTo(map);
 
   // Orden fijo de abajo hacia arriba: circuitos, zonas de Hogares Sustentables
@@ -353,6 +391,10 @@
         : `Acá los residuos se sacan en contenedores que están dentro de ${inHome ? 'cada hogar' : 'el predio'}: la IM retira los de la calle.`}</p>
       ${rows.length ? `<table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</tbody></table>` : ''}
       <p class="disclaimer">Días y horarios declarados por la IM en el mapa del programa${zonesMeta?.synced_at ? `, leídos el ${esc(fmtDateTime(zonesMeta.synced_at))}` : ''}. No son una estimación de RecoRadar.${zonesMeta?.source_url ? ` <a href="${esc(zonesMeta.source_url)}" target="_blank" rel="noopener noreferrer">Ver el programa</a>` : ''}</p>`;
+    if (isMobileLayout()) {
+      showMobileSheet(box, latlng);
+      return;
+    }
     // El margen izquierdo evita que el título quede debajo de los botones de zoom.
     L.popup({ maxWidth: 340, minWidth: 240, maxHeight: Math.max(240, map.getSize().y - 90), autoPanPaddingTopLeft: [56, 10] })
       .setLatLng(latlng).setContent(box).openOn(map);
@@ -437,8 +479,7 @@
     box.innerHTML = `<h2>Contenedor</h2><p class="sub">${esc(containerId)}</p><p>Calculando estimación…</p>`;
     let popup = null;
     if (isMobileLayout()) {
-      $('container-sheet-content').replaceChildren(box);
-      $('container-sheet').hidden = false;
+      showMobileSheet(box, latlng);
     } else {
       // maxHeight: en pantallas bajas el popup hace scroll en vez de salirse del mapa.
       popup = L.popup({ maxWidth: 340, minWidth: 260, maxHeight: Math.max(240, map.getSize().y - 90) })
@@ -452,6 +493,7 @@
       box.innerHTML = `<h2>Contenedor</h2><p class="sub">${esc(containerId)}</p><p>${esc(err.message)}</p>`;
     }
     if (popup) popup.update();
+    else requestAnimationFrame(updateSheetScrollCue);
   }
 
   function confidenceTip(window, windowDays) {
@@ -686,11 +728,22 @@
     const collapsed = $('panel').classList.toggle('collapsed');
     event.target.textContent = collapsed ? (isMobileLayout() ? 'Mas info y filtros' : 'Mostrar') : 'Ocultar';
     event.target.setAttribute('aria-expanded', String(!collapsed));
+    requestAnimationFrame(updatePanelScrollCue);
     setTimeout(() => map.invalidateSize(), 50);
   });
+  $('panel-body').addEventListener('scroll', updatePanelScrollCue, { passive: true });
+  $('container-sheet-content').addEventListener('scroll', updateSheetScrollCue, { passive: true });
+  $('panel-scroll-cue').addEventListener('click', () => scrollForMore($('panel-body')));
+  $('container-sheet-scroll-cue').addEventListener('click', () => scrollForMore($('container-sheet-content')));
   $('container-sheet-close').addEventListener('click', () => {
     $('container-sheet').hidden = true;
+    updateSheetScrollCue();
   });
+
+  new MutationObserver(() => requestAnimationFrame(updatePanelScrollCue))
+    .observe($('panel-body'), { childList: true, subtree: true, characterData: true });
+  new MutationObserver(() => requestAnimationFrame(updateSheetScrollCue))
+    .observe($('container-sheet-content'), { childList: true, subtree: true, characterData: true });
 
   function syncMobileLayout() {
     if (isMobileLayout()) {
@@ -703,6 +756,10 @@
       $('container-sheet').hidden = true;
     }
     markers.forEach((marker) => marker.setRadius(isMobileLayout() ? 9 : 7));
+    requestAnimationFrame(() => {
+      updatePanelScrollCue();
+      updateSheetScrollCue();
+    });
     requestAnimationFrame(() => map.invalidateSize());
   }
   mobileLayout.addEventListener('change', syncMobileLayout);
